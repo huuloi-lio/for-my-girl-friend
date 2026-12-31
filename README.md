@@ -66,7 +66,7 @@ npm run preview
 3. Kết nối và chọn repository GitHub vừa tạo.
 4. Kiểm tra các thiết lập (Vercel sẽ tự nhận từ `vercel.json`):
    - **Framework Preset**: `Vite`
-   - **Install Command**: `npm install`
+   - **Install Command**: Để mặc định (tương thích cả `bun` qua `bun.lock` và `npm install` không lỗi `ERESOLVE`)
    - **Build Command**: `npm run build`
    - **Output Directory**: `dist`
    - **Environment Variables**: Không cần thiết lập.
