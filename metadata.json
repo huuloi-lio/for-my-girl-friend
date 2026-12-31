@@ -1,0 +1,6 @@
+{
+  "name": "A New Year, A New Wish",
+  "description": "Một món quà năm mới tối giản và cảm xúc — nơi từng lời chúc được dệt nên từ hàng nghìn hạt sáng trong không gian tĩnh lặng.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
