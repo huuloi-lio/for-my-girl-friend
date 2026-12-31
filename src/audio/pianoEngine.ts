@@ -403,6 +403,40 @@ export class RomanticPianoEngine {
     });
   }
 
+  /**
+   * Soft moonlight water-droplet note synced to a finger touching the dark lake.
+   * Mapped across a serene D minor / F major pentatonic scale so every touch harmonizes.
+   */
+  public playRippleDrop(xNorm = 0.5): void {
+    if (!this.isPlaying || !this.ctx || !this.wetGain || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (now - this.lastChimeTime < 0.24) return;
+    this.lastChimeTime = now;
+
+    // Gentle high pentatonic notes matching Dm9/Fmaj9 harmony
+    const scale = [74, 77, 79, 81, 84, 86, 88]; // D5, F5, G5, A5, C6, D6, E6
+    const idx = Math.min(scale.length - 1, Math.max(0, Math.round(xNorm * (scale.length - 1))));
+    const freq = midiToFreq(scale[idx]);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    // Tiny subtle pitch settle mimics a water droplet resonance
+    osc.frequency.setValueAtTime(freq * 1.015, now);
+    osc.frequency.exponentialRampToValueAtTime(freq, now + 0.045);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.032, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+
+    osc.connect(g);
+    g.connect(this.wetGain);
+    osc.start(now);
+    osc.stop(now + 1.45);
+  }
+
   public dispose(): void {
     this.stopScheduler();
     this.isPlaying = false;

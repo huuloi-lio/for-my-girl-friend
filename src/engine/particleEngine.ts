@@ -27,6 +27,7 @@ export interface ParticleEngineOptions {
   finaleHeadline: string;
   onSnapshot?: (snapshot: EngineSnapshot) => void;
   onChime?: (variant: 'burst' | 'settle' | 'finale') => void;
+  onRipple?: (xNorm: number) => void;
 }
 
 interface Vec2 {
@@ -97,6 +98,25 @@ interface ShockRing {
   maxRadius: number;
   alpha: number;
   lineWidth: number;
+}
+
+interface LakeRipple {
+  /** World-space origin (centered at 0,0) for particle wave displacement */
+  wx: number;
+  wy: number;
+  /** Screen-space origin for crisp concentric water rings */
+  sx: number;
+  sy: number;
+  /** Age in seconds */
+  age: number;
+  /** Total lifespan in seconds */
+  duration: number;
+  /** Maximum expansion radius in px */
+  maxRadius: number;
+  /** 1 = full tap ripple, ~0.55 = soft finger-drag wake ripple */
+  strength: number;
+  /** Number of concentric wave crests */
+  waves: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -201,8 +221,14 @@ export class ParticleTypographyEngine {
   private particles: Particle[] = [];
   private ambientStars: AmbientStar[] = [];
   private rings: ShockRing[] = [];
+  private lakeRipples: LakeRipple[] = [];
   private glyphBudget = 3800;
   private ambientCount = 240;
+  private onRipple?: (xNorm: number) => void;
+  private lastDragRippleTime = 0;
+  private lastDragRippleX = -9999;
+  private lastDragRippleY = -9999;
+  private isDragging = false;
 
   // Pointer interaction (mouse + touch)
   private pointerX = 0;
@@ -270,6 +296,7 @@ export class ParticleTypographyEngine {
     this.finaleHeadline = options.finaleHeadline;
     this.onSnapshot = options.onSnapshot;
     this.onChime = options.onChime;
+    this.onRipple = options.onRipple;
 
     this.reducedMotion =
       typeof window !== 'undefined' &&
@@ -328,6 +355,8 @@ export class ParticleTypographyEngine {
     window.addEventListener('pointerdown', this.handlePointerDownBound, {
       passive: true,
     });
+    window.addEventListener('pointerup', this.handlePointerLeaveBound);
+    window.addEventListener('pointercancel', this.handlePointerLeaveBound);
     window.addEventListener('pointerleave', this.handlePointerLeaveBound);
     window.addEventListener('touchmove', this.handleTouchMoveBound, {
       passive: true,
@@ -356,19 +385,57 @@ export class ParticleTypographyEngine {
     }, 160);
   }
 
+  private spawnLakeRipple(clientX: number, clientY: number, isDrag = false): void {
+    // Keep max active ripples capped for silky 60fps on mobile devices
+    if (this.lakeRipples.length >= 14) {
+      this.lakeRipples.shift();
+    }
+    const baseMax = Math.min(Math.max(this.width, this.height) * 0.42, 340);
+    const ripple: LakeRipple = {
+      sx: clientX,
+      sy: clientY,
+      wx: clientX - this.width / 2,
+      wy: clientY - this.height / 2,
+      age: 0,
+      duration: isDrag ? 1.85 : 2.9,
+      maxRadius: isDrag ? baseMax * 0.56 : baseMax * (0.9 + Math.random() * 0.16),
+      strength: isDrag ? 0.52 : 1.0,
+      waves: isDrag ? 2 : 3,
+    };
+    this.lakeRipples.push(ripple);
+    this.lastDragRippleTime = performance.now();
+    this.lastDragRippleX = clientX;
+    this.lastDragRippleY = clientY;
+
+    if (!isDrag) {
+      this.onRipple?.(clamp(clientX / Math.max(1, this.width), 0, 1));
+    }
+  }
+
   private onPointerMove(e: PointerEvent): void {
     this.pointerX = e.clientX - this.width / 2;
     this.pointerY = e.clientY - this.height / 2;
     this.pointerActive = true;
-    this.targetCamX = (e.clientX / Math.max(1, this.width) - 0.5) * 46;
-    this.targetCamY = (e.clientY / Math.max(1, this.height) - 0.5) * 32;
+    this.targetCamX = (e.clientX / Math.max(1, this.width) - 0.5) * 42;
+    this.targetCamY = (e.clientY / Math.max(1, this.height) - 0.5) * 28;
+
+    // Leave gentle trailing wake ripples when dragging (mouse or touch pen)
+    if (this.isDragging || e.buttons === 1) {
+      const now = performance.now();
+      const dist = Math.hypot(e.clientX - this.lastDragRippleX, e.clientY - this.lastDragRippleY);
+      if (now - this.lastDragRippleTime > 82 && dist > 26) {
+        this.spawnLakeRipple(e.clientX, e.clientY, true);
+      }
+    }
   }
 
   private onPointerDown(e: PointerEvent): void {
+    this.isDragging = true;
     this.pointerX = e.clientX - this.width / 2;
     this.pointerY = e.clientY - this.height / 2;
     this.pointerActive = true;
-    this.pointerStrength = 1.35;
+    this.pointerStrength = 1.15;
+    this.spawnLakeRipple(e.clientX, e.clientY, false);
   }
 
   private onTouchMove(e: TouchEvent): void {
@@ -379,9 +446,16 @@ export class ParticleTypographyEngine {
     this.pointerActive = true;
     this.targetCamX = (t.clientX / Math.max(1, this.width) - 0.5) * 32;
     this.targetCamY = (t.clientY / Math.max(1, this.height) - 0.5) * 22;
+
+    const now = performance.now();
+    const dist = Math.hypot(t.clientX - this.lastDragRippleX, t.clientY - this.lastDragRippleY);
+    if (now - this.lastDragRippleTime > 76 && dist > 24) {
+      this.spawnLakeRipple(t.clientX, t.clientY, true);
+    }
   }
 
   private onPointerLeave(): void {
+    this.isDragging = false;
     this.pointerActive = false;
     this.targetCamX = 0;
     this.targetCamY = 0;
@@ -1235,6 +1309,80 @@ export class ParticleTypographyEngine {
     }
   }
 
+  /**
+   * Renders serene concentric moonlit water ripples triggered by touching the screen.
+   * Each tap emits a soft droplet glint + decelerating concentric rings with subtle
+   * specular silver sheen, mimicking fingertips brushing a calm midnight lake.
+   */
+  private renderLakeRipples(dt: number): void {
+    if (this.lakeRipples.length === 0) return;
+    const ctx = this.ctx;
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (let i = this.lakeRipples.length - 1; i >= 0; i--) {
+      const rp = this.lakeRipples[i];
+      rp.age += dt;
+      if (rp.age >= rp.duration) {
+        this.lakeRipples.splice(i, 1);
+        continue;
+      }
+
+      // 1. Delicate star-droplet glint at the touch center (first 0.42s)
+      if (rp.age < 0.42) {
+        const dropT = rp.age / 0.42;
+        const dropAlpha = (1 - dropT) * (1 - dropT) * 0.52 * rp.strength;
+        const dropSize = (10 + dropT * 38) * (rp.strength < 0.8 ? 0.72 : 1);
+        ctx.globalAlpha = dropAlpha;
+        ctx.drawImage(
+          this.glowSprite,
+          rp.sx - dropSize,
+          rp.sy - dropSize,
+          dropSize * 2,
+          dropSize * 2
+        );
+      }
+
+      // 2. Concentric decelerating capillary wave rings
+      for (let w = 0; w < rp.waves; w++) {
+        const lag = w * 0.22;
+        const wAge = rp.age - lag;
+        if (wAge <= 0) continue;
+
+        const wLife = rp.duration - lag;
+        const norm = clamp(wAge / Math.max(0.2, wLife), 0, 1);
+
+        // Realistic water wave deceleration (fast initial push, slows softly as it widens)
+        const radius = rp.maxRadius * (1 - Math.exp(-wAge * 1.48));
+        if (radius < 2) continue;
+
+        // Smooth fade-in from center and long silky fade-out
+        const fadeIn = clamp(wAge / 0.08, 0, 1);
+        const fadeOut = Math.pow(1 - norm, 1.85);
+        const waveDecay = w === 0 ? 1 : w === 1 ? 0.62 : 0.36;
+        const alpha = fadeIn * fadeOut * waveDecay * 0.46 * rp.strength;
+        if (alpha < 0.008) continue;
+
+        // Outer soft luminous wave sheen (water meniscus blur)
+        const softWidth = (w === 0 ? 9.5 : w === 1 ? 6.5 : 4.2) * (1 - norm * 0.45);
+        ctx.beginPath();
+        ctx.arc(rp.sx, rp.sy, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(210, 218, 232, ${(alpha * 0.28).toFixed(3)})`;
+        ctx.lineWidth = softWidth;
+        ctx.stroke();
+
+        // Crisp silver-white wave crest line
+        const crestWidth = (w === 0 ? 1.55 : w === 1 ? 1.1 : 0.75) * (1 - norm * 0.35);
+        ctx.beginPath();
+        ctx.arc(rp.sx, rp.sy, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(248, 250, 255, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = crestWidth;
+        ctx.stroke();
+      }
+    }
+
+    ctx.globalAlpha = 1;
+  }
+
   private updateAndRenderParticles(dt: number, cx: number, cy: number): void {
     const ctx = this.ctx;
     const isConverging = this.phase === 'converge' || this.phase === 'finale_converge';
@@ -1245,14 +1393,13 @@ export class ParticleTypographyEngine {
     // Gentle decay of tap/click ripple impulse
     this.pointerStrength += ((this.pointerActive && !this.letterOpen ? 1 : 0) - this.pointerStrength) * clamp(dt * 6.5, 0, 1);
 
-    const interactRadius = this.width < 640 ? 68 : 108;
-    const interactRadSq = interactRadius * interactRadius;
     const modalDim = this.letterOpen ? 0.38 : 1;
 
     ctx.globalCompositeOperation = 'lighter';
 
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
+      let rippleGlow = 0;
 
       if (isBurst) {
         // Free-floating 3D stardust after the first explosion
@@ -1347,17 +1494,28 @@ export class ParticleTypographyEngine {
             }
           }
 
-          // Interactive cursor/finger breeze repulsion (only when text is formed)
-          if (this.pointerStrength > 0.04 && (isHolding || this.phase === 'converge')) {
-            const mdx = p.x - this.pointerX;
-            const mdy = p.y - this.pointerY;
-            const mDistSq = mdx * mdx + mdy * mdy;
-            if (mDistSq < interactRadSq && mDistSq > 1) {
-              const mDist = Math.sqrt(mDistSq);
-              const force = ((1 - mDist / interactRadius) ** 2) * 760 * this.pointerStrength;
-              p.vx += (mdx / mDist) * force * dt;
-              p.vy += (mdy / mDist) * force * dt;
-              p.vz += force * 0.24 * dt;
+          // Interactive lake-wave displacement: passing circular ripples gently lift & shimmer letters
+          if (this.lakeRipples.length > 0 && (isHolding || isConverging)) {
+            for (let ri = 0; ri < this.lakeRipples.length; ri++) {
+              const rp = this.lakeRipples[ri];
+              const wLife = rp.duration;
+              const norm = rp.age / wLife;
+              if (norm >= 1) continue;
+              const fade = (1 - norm) * (1 - norm) * rp.strength;
+              const waveR = rp.maxRadius * (1 - Math.exp(-rp.age * 1.48));
+              const mdx = p.x - rp.wx;
+              const mdy = p.y - rp.wy;
+              const mDist = Math.hypot(mdx, mdy);
+              const band = 32;
+              const delta = mDist - waveR;
+              if (Math.abs(delta) < band && mDist > 1) {
+                const crest = Math.cos((delta / band) * (Math.PI / 2));
+                const push = crest * crest * 420 * fade;
+                p.vx += (mdx / mDist) * push * dt;
+                p.vy += (mdy / mDist) * push * dt;
+                p.vz += crest * 120 * fade * dt;
+                rippleGlow = Math.max(rippleGlow, crest * 0.45 * fade);
+              }
             }
           }
 
@@ -1403,14 +1561,16 @@ export class ParticleTypographyEngine {
         targetAlpha = p.alpha * twinkle * (this.phase === 'finale_hold' ? 0.95 : 0.75);
       }
 
-      targetAlpha *= modalDim;
+      targetAlpha = clamp(targetAlpha + rippleGlow, 0, 1) * modalDim;
       p.curAlpha += (targetAlpha - p.curAlpha) * clamp(dt * 5.2, 0, 1);
 
       if (p.curAlpha < 0.02) continue;
 
       const isDefocused = Math.abs(p.z) > 155;
       const speed = Math.abs(p.vx) + Math.abs(p.vy);
-      const sizeBoost = isBurst ? 1.32 : isDefocused ? 1.55 : speed > 220 ? 1.24 : 1;
+      const sizeBoost =
+        (isBurst ? 1.32 : isDefocused ? 1.55 : speed > 220 ? 1.24 : 1) +
+        rippleGlow * 0.55;
       const drawSize = p.size * scale * 2.25 * sizeBoost;
 
       const sprite = isDefocused
@@ -1478,6 +1638,9 @@ export class ParticleTypographyEngine {
       this.updateAndRenderParticles(dt, cx, cy);
     }
 
+    // Always render serene lake ripples on top during every phase (even dark intro)
+    this.renderLakeRipples(dt);
+
     this.rafId = window.requestAnimationFrame((t) => this.loop(t));
   }
 
@@ -1494,6 +1657,8 @@ export class ParticleTypographyEngine {
     window.removeEventListener('resize', this.handleResizeBound);
     window.removeEventListener('pointermove', this.handlePointerMoveBound);
     window.removeEventListener('pointerdown', this.handlePointerDownBound);
+    window.removeEventListener('pointerup', this.handlePointerLeaveBound);
+    window.removeEventListener('pointercancel', this.handlePointerLeaveBound);
     window.removeEventListener('pointerleave', this.handlePointerLeaveBound);
     window.removeEventListener('touchmove', this.handleTouchMoveBound);
     window.removeEventListener('touchend', this.handleTouchEndBound);
